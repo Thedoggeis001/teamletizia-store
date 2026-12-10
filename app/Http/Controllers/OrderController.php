@@ -10,14 +10,15 @@ class OrderController extends Controller
     use AuthorizesRequests;
 
     /**
-     * Lista ordini dell'utente loggato (esclusi i carrelli e i pagamenti in corso)
+     * Lista ordini dell'utente loggato (esclusi i carrelli e i pagamenti in corso),
+     * dal pagamento più recente al più vecchio.
      */
     public function index()
     {
         $orders = Order::where('user_id', auth()->id())
             ->whereNotIn('status', [Order::STATUS_PENDING, Order::STATUS_AWAITING_PAYMENT])
             ->with(['items.product', 'items.variant'])
-            ->orderByDesc('created_at')
+            ->orderByRaw('COALESCE(paid_at, updated_at) DESC')
             ->get();
 
         return response()->json($orders);
