@@ -8,7 +8,6 @@ use App\Http\Controllers\OrderController;
 use App\Http\Controllers\StripeController;
 use App\Http\Controllers\StripeWebhookController;
 use App\Http\Controllers\Api\ProductController;
-use App\Http\Controllers\Api\ImageUploadController;
 
 // Admin controllers
 use App\Http\Controllers\Admin\AdminProductController;
@@ -27,15 +26,12 @@ Route::get('/ping', function () {
 });
 
 // Auth
-Route::post('/register', [AuthController::class, 'register']);
+Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:10,1');
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
 
 // Products
 Route::get('/products', [ProductController::class, 'index']);
 Route::get('/products/{product}', [ProductController::class, 'show']);
-
-// Image upload
-Route::post('/upload-image', [ImageUploadController::class, 'upload']);
 
 // Stripe webhook
 Route::post('/stripe/webhook', [StripeWebhookController::class, 'handle']);
@@ -64,10 +60,6 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::get('/cart/{order}', [CartController::class, 'show']);
     Route::post('/cart/{order}/items', [CartController::class, 'addItem']);
     Route::delete('/cart/{order}/items/{itemId}', [CartController::class, 'removeItem']);
-
-    // Checkout simulato attuale
-    Route::post('/cart/{order}/checkout', [CartController::class, 'checkout'])
-        ->middleware('throttle:checkout');
 
     // Stripe checkout session
     Route::post('/stripe/checkout/{order}', [StripeController::class, 'createCheckoutSession']);

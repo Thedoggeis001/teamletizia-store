@@ -5,9 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\ProductVariant;
-use App\Models\ProductKey;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Validation\ValidationException;
 
@@ -93,85 +91,5 @@ class CartController extends Controller
         return response()->json(
             $order->fresh()->load('items.product', 'items.variant')
         );
-    }
-
-    /**
-     * Checkout del carrello
-     */
-    public function checkout(Request $request, Order $order)
-    {
-        $this->authorize('update', $order);
-
-        if ($order->status !== 'pending') {
-            return response()->json([
-                'message' => 'Ordine non modificabile'
-            ], 409);
-        }
-
-        $data = $request->validate([
-            'payment_reference' => ['required', 'string', 'max:255'],
-        ]);
-
-        return DB::transaction(function () use ($order, $data) {
-            $order->load('items.product', 'items.variant');
-
-            if ($order->items->isEmpty()) {
-                abort(400, 'Carrello vuoto');
-            }
-
-            $total = 0;
-
-            foreach ($order->items as $item) {
-                /**
-                 * SNAPSHOT PREZZO
-                 * Se unit_price è già valorizzato → lo rispettiamo
-                 * Altrimenti congeliamo il prezzo attuale
-                 */
-                $price = $item->unit_price ?? $item->product->base_price;
-
-                $item->update([
-                    'unit_price' => $price,
-                ]);
-
-                $total += $price * $item->quantity;
-
-                /**
-                 * ASSEGNAZIONE PRODUCT KEY (SOLO DIGITAL)
-                 */
-                if ($item->product->type === 'digital') {
-                    $keys = ProductKey::where('product_id', $item->product_id)
-                        ->whereNull('order_id')
-                        ->lockForUpdate()
-                        ->take($item->quantity)
-                        ->get();
-
-                    if ($keys->count() < $item->quantity) {
-                        abort(409, 'Chiavi digitali insufficienti');
-                    }
-
-                    foreach ($keys as $key) {
-                        $key->update([
-                            'order_id' => $order->id,
-                            'is_used'  => true,
-                        ]);
-                    }
-                }
-            }
-
-            /**
-             * FINALIZZAZIONE ORDINE
-             */
-            $order->update([
-                'status'            => 'paid',
-                'total_amount'      => $total,
-                'payment_reference' => $data['payment_reference'],
-                'discount_amount'   => 0,
-            ]);
-
-            return response()->json(
-                $order->fresh()->load('items.product', 'items.variant'),
-                200
-            );
-        });
     }
 }

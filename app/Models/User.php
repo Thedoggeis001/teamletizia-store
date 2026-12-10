@@ -13,6 +13,7 @@ class User extends Authenticatable
 
     /**
      * The attributes that are mass assignable.
+     * is_admin NON è qui di proposito: va impostato solo a mano.
      *
      * @var array<int, string>
      */
@@ -20,7 +21,6 @@ class User extends Authenticatable
         'name',
         'email',
         'password',
-        'is_admin',
     ];
 
     /**
