@@ -1,5 +1,6 @@
 <?php
 
+use App\Exceptions\StoreException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
@@ -63,6 +64,16 @@ return Application::configure(basePath: dirname(__DIR__))
                     'success' => false,
                     'message' => 'Validation error.',
                     'errors'  => $e->errors(),
+                    'data'    => null,
+                ], 422);
+            }
+
+            // Errori previsti dello store (esaurito, carrello vuoto, ecc.) → 422 con il messaggio
+            if ($e instanceof StoreException) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $e->getMessage(),
+                    'errors'  => null,
                     'data'    => null,
                 ], 422);
             }

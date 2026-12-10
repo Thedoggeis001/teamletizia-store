@@ -61,8 +61,10 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::post('/cart/{order}/items', [CartController::class, 'addItem']);
     Route::delete('/cart/{order}/items/{itemId}', [CartController::class, 'removeItem']);
 
-    // Stripe checkout session
-    Route::post('/stripe/checkout/{order}', [StripeController::class, 'createCheckoutSession']);
+    // Stripe checkout session (limite: 10 al minuto per utente)
+    Route::post('/stripe/checkout/{order}', [StripeController::class, 'createCheckoutSession'])
+        ->middleware('throttle:checkout');
+    Route::post('/stripe/checkout/{order}/cancel', [StripeController::class, 'cancelCheckoutSession']);
 
     /*
     |--------------------------------------------------------------------------

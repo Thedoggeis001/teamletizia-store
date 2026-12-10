@@ -3,160 +3,145 @@
 namespace App\Http\Controllers;
 
 use App\Models\Order;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Stripe\Event;
 use Stripe\Exception\SignatureVerificationException;
-use Stripe\Stripe;
 use Stripe\Webhook;
 use UnexpectedValueException;
 
 class StripeWebhookController extends Controller
 {
-    public function handle(Request $request)
+    /**
+     * POST /api/stripe/webhook
+     * Riceve le notifiche di Stripe (firma verificata).
+     */
+    public function handle(Request $request): JsonResponse
     {
-        $payload = $request->getContent();
-        $signature = $request->header('Stripe-Signature');
         $endpointSecret = config('services.stripe.webhook_secret');
-        $stripeSecret = config('services.stripe.secret');
 
         if (! $endpointSecret) {
-            Log::error('STRIPE WEBHOOK ERROR: webhook secret non configurato');
+            Log::error('STRIPE WEBHOOK: webhook secret not configured');
 
-            return response()->json([
-                'message' => 'Webhook secret non configurato',
-            ], 500);
-        }
-
-        if (! $stripeSecret) {
-            Log::error('STRIPE WEBHOOK ERROR: stripe secret non configurato');
-
-            return response()->json([
-                'message' => 'Stripe secret non configurato',
-            ], 500);
+            return response()->json(['message' => 'Webhook not configured'], 500);
         }
 
         try {
-            Stripe::setApiKey($stripeSecret);
-
             $event = Webhook::constructEvent(
-                $payload,
-                $signature,
+                $request->getContent(),
+                (string) $request->header('Stripe-Signature'),
                 $endpointSecret
             );
         } catch (UnexpectedValueException $e) {
-            Log::warning('STRIPE WEBHOOK ERROR: payload non valido', [
-                'error' => $e->getMessage(),
-            ]);
+            Log::warning('STRIPE WEBHOOK: invalid payload', ['error' => $e->getMessage()]);
 
-            return response()->json([
-                'message' => 'Payload webhook non valido',
-            ], 400);
+            return response()->json(['message' => 'Invalid payload'], 400);
         } catch (SignatureVerificationException $e) {
-            Log::warning('STRIPE WEBHOOK ERROR: firma non valida', [
-                'error' => $e->getMessage(),
-            ]);
+            Log::warning('STRIPE WEBHOOK: invalid signature', ['error' => $e->getMessage()]);
 
-            return response()->json([
-                'message' => 'Firma webhook non valida',
-            ], 400);
-        } catch (\Throwable $e) {
-            Log::error('STRIPE WEBHOOK ERROR: eccezione durante constructEvent', [
-                'error' => $e->getMessage(),
-                'type' => get_class($e),
-            ]);
-
-            return response()->json([
-                'message' => 'Errore interno webhook',
-            ], 500);
+            return response()->json(['message' => 'Invalid signature'], 400);
         }
 
         try {
             switch ($event->type) {
                 case 'checkout.session.completed':
-                    $session = $event->data->object;
+                case 'checkout.session.async_payment_succeeded':
+                    $this->handlePaid($event);
+                    break;
 
-                    $orderId = $session->metadata->order_id ?? null;
-                    $paymentReference = $session->payment_intent ?? $session->id ?? null;
-
-                    Log::info('STRIPE WEBHOOK SESSION COMPLETED', [
-                        'event_id' => $event->id ?? null,
-                        'order_id' => $orderId,
-                        'payment_reference' => $paymentReference,
-                        'session_id' => $session->id ?? null,
-                        'payment_status' => $session->payment_status ?? null,
-                        'amount_total' => $session->amount_total ?? null,
-                        'customer_email' => $session->customer_details->email ?? null,
-                    ]);
-
-                    if (! $orderId || ! $paymentReference) {
-                        Log::warning('STRIPE WEBHOOK ERROR: metadata ordine o payment reference mancanti', [
-                            'event_id' => $event->id ?? null,
-                            'order_id' => $orderId,
-                            'payment_reference' => $paymentReference,
-                        ]);
-
-                        return response()->json([
-                            'message' => 'Metadata ordine o payment reference mancanti',
-                        ], 400);
-                    }
-
-                    DB::transaction(function () use ($orderId, $paymentReference) {
-                        $order = Order::lockForUpdate()->find($orderId);
-
-                        Log::info('STRIPE WEBHOOK ORDER LOOKUP', [
-                            'order_id' => $orderId,
-                            'order_found' => (bool) $order,
-                        ]);
-
-                        if (! $order) {
-                            throw new \RuntimeException("Ordine {$orderId} non trovato nel webhook");
-                        }
-
-                        if ($order->status === 'paid') {
-                            Log::info('STRIPE WEBHOOK ORDER ALREADY PAID', [
-                                'order_id' => $order->id,
-                                'status' => $order->status,
-                            ]);
-
-                            return;
-                        }
-
-                        $order->checkout((string) $paymentReference);
-
-                        $order->refresh();
-
-                        Log::info('STRIPE WEBHOOK ORDER UPDATED', [
-                            'order_id' => $order->id,
-                            'status' => $order->status,
-                            'total_amount' => $order->total_amount,
-                            'payment_reference' => $order->payment_reference,
-                        ]);
-                    });
-
+                case 'checkout.session.expired':
+                    $this->handleExpired($event);
                     break;
 
                 default:
-                    Log::info('STRIPE WEBHOOK EVENT IGNORED', [
-                        'event_type' => $event->type,
-                        'event_id' => $event->id ?? null,
+                    Log::info('STRIPE WEBHOOK: event ignored', [
+                        'type' => $event->type,
+                        'event_id' => $event->id,
                     ]);
-
-                    break;
             }
         } catch (\Throwable $e) {
+            // Errore tecnico (es. database): rispondiamo 500 così Stripe riprova più tardi
             Log::error('STRIPE WEBHOOK PROCESSING ERROR', [
-                'event_type' => $event->type ?? null,
-                'event_id' => $event->id ?? null,
+                'type' => $event->type,
+                'event_id' => $event->id,
                 'error' => $e->getMessage(),
-                'type' => get_class($e),
+                'exception' => get_class($e),
             ]);
 
-            return response()->json([
-                'message' => $e->getMessage(),
-            ], 500);
+            return response()->json(['message' => 'Processing error'], 500);
         }
 
-        return response()->json(['received' => true], 200);
+        return response()->json(['received' => true]);
+    }
+
+    /**
+     * Pagamento completato: l'ordine diventa pagato e riceve le key.
+     */
+    private function handlePaid(Event $event): void
+    {
+        $session = $event->data->object;
+
+        if (($session->payment_status ?? null) !== 'paid') {
+            Log::info('STRIPE WEBHOOK: session completed but not paid yet', [
+                'session_id' => $session->id,
+                'payment_status' => $session->payment_status ?? null,
+            ]);
+
+            return;
+        }
+
+        $orderId = $session->metadata->order_id ?? $session->client_reference_id ?? null;
+
+        $order = $orderId ? Order::find($orderId) : null;
+
+        if (! $order) {
+            $order = Order::where('stripe_session_id', $session->id)->first();
+        }
+
+        if (! $order) {
+            // Pagamento senza ordine: non ha senso far riprovare Stripe, va controllato a mano
+            Log::critical('STRIPE WEBHOOK: PAYMENT RECEIVED FOR UNKNOWN ORDER', [
+                'session_id' => $session->id,
+                'order_id' => $orderId,
+                'amount_total' => $session->amount_total ?? null,
+                'customer_email' => $session->customer_details->email ?? null,
+            ]);
+
+            return;
+        }
+
+        $order->markAsPaid(
+            (string) ($session->payment_intent ?? $session->id),
+            (string) $session->id,
+            isset($session->amount_total) ? (int) $session->amount_total : null
+        );
+
+        $order->refresh();
+
+        Log::info('STRIPE WEBHOOK: order paid', [
+            'order_id' => $order->id,
+            'status' => $order->status,
+            'total_amount' => $order->total_amount,
+            'needs_attention' => $order->needs_attention,
+        ]);
+    }
+
+    /**
+     * Pagina di pagamento scaduta senza pagare: il carrello torna modificabile.
+     */
+    private function handleExpired(Event $event): void
+    {
+        $session = $event->data->object;
+
+        $order = Order::where('stripe_session_id', $session->id)->first();
+
+        if ($order && $order->status === Order::STATUS_AWAITING_PAYMENT) {
+            $order->releaseToPending();
+
+            Log::info('STRIPE WEBHOOK: session expired, cart released', [
+                'order_id' => $order->id,
+            ]);
+        }
     }
 }
