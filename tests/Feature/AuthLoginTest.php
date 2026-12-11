@@ -11,45 +11,56 @@ class AuthLoginTest extends TestCase
 {
     use RefreshDatabase;
 
+    private function createUser(): User
+    {
+        return User::create([
+            'name' => 'Test User',
+            'email' => 'customer@example.com',
+            'password' => Hash::make('password123'),
+        ]);
+    }
+
     public function test_login_returns_token_and_user(): void
     {
-        $user = User::factory()->create([
-            'email' => 'user@example.com',
-            'password' => Hash::make('password123'),
-            'is_admin' => false,
-        ]);
+        $user = $this->createUser();
 
         $response = $this->postJson('/api/login', [
-            'email' => 'user@example.com',
+            'email' => 'customer@example.com',
             'password' => 'password123',
         ]);
 
         $response->assertOk();
 
         $response->assertJsonStructure([
-            'token',
-            'user' => [
-                'id',
-                'email',
+            'success',
+            'message',
+            'data' => [
+                'token',
+                'user' => ['id', 'email'],
             ],
         ]);
 
-        $this->assertSame($user->id, (int) $response->json('user.id'));
-        $this->assertNotEmpty($response->json('token'));
+        $response->assertJsonPath('success', true);
+        $response->assertJsonPath('data.user.id', $user->id);
+        $response->assertJsonPath('data.user.email', 'customer@example.com');
+
+        $this->assertNotEmpty($response->json('data.token'));
+
+        // La password non deve mai essere restituita
+        $response->assertJsonMissingPath('data.user.password');
     }
 
     public function test_login_with_invalid_credentials_returns_401(): void
     {
-        User::factory()->create([
-            'email' => 'user@example.com',
-            'password' => Hash::make('password123'),
-        ]);
+        $this->createUser();
 
         $response = $this->postJson('/api/login', [
-            'email' => 'user@example.com',
+            'email' => 'customer@example.com',
             'password' => 'wrong-password',
         ]);
 
         $response->assertStatus(401);
+        $response->assertJsonPath('success', false);
+        $response->assertJsonMissingPath('data.token');
     }
 }

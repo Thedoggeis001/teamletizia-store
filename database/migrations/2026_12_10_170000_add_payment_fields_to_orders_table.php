@@ -11,7 +11,10 @@ return new class extends Migration
     {
         // Su Postgres l'enum di Laravel è un testo con un controllo (CHECK) sui valori ammessi.
         // Lo togliamo per poter usare i nuovi stati (es. awaiting_payment).
-        DB::statement('ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_status_check');
+        // Solo su Postgres: SQLite (usato dai test automatici) non conosce questo comando.
+        if (DB::getDriverName() === 'pgsql') {
+            DB::statement('ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_status_check');
+        }
 
         Schema::table('orders', function (Blueprint $table) {
             $table->string('status', 32)->default('pending')->change();
