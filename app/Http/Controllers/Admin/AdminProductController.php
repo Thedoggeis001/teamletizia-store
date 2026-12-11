@@ -3,8 +3,11 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Order;
 use App\Models\Product;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class AdminProductController extends Controller
 {
@@ -84,6 +87,10 @@ class AdminProductController extends Controller
         ], 201);
     }
 
+    /**
+     * Modifica il prodotto. Serve anche per Disattiva/Riattiva:
+     * basta inviare { "is_active": false } oppure { "is_active": true }.
+     */
     public function update(Request $request, Product $product)
     {
         $validated = $request->validate([
@@ -106,9 +113,51 @@ class AdminProductController extends Controller
         ]);
     }
 
+    /**
+     * Elimina il prodotto solo se non è mai stato venduto e non è in nessun carrello.
+     * Altrimenti risponde 409 e chiede di usare "Disattiva".
+     */
     public function destroy(Product $product)
     {
-        $product->delete();
+        $paidCount = DB::table('order_items')
+            ->join('orders', 'orders.id', '=', 'order_items.order_id')
+            ->where('order_items.product_id', $product->id)
+            ->whereNotIn('orders.status', [Order::STATUS_PENDING, Order::STATUS_AWAITING_PAYMENT])
+            ->distinct()
+            ->count('orders.id');
+
+        if ($paidCount > 0) {
+            return $this->cannotDelete(
+                "Prodotto già venduto in {$paidCount} ordini: non si può eliminare. Usa \"Disattiva\" per toglierlo dallo shop."
+            );
+        }
+
+        $cartCount = DB::table('order_items')
+            ->join('orders', 'orders.id', '=', 'order_items.order_id')
+            ->where('order_items.product_id', $product->id)
+            ->whereIn('orders.status', [Order::STATUS_PENDING, Order::STATUS_AWAITING_PAYMENT])
+            ->distinct()
+            ->count('orders.id');
+
+        if ($cartCount > 0) {
+            return $this->cannotDelete(
+                "Prodotto presente in {$cartCount} carrelli di clienti: non si può eliminare. Usa \"Disattiva\" per toglierlo dallo shop."
+            );
+        }
+
+        try {
+            DB::transaction(function () use ($product) {
+                $product->delete();
+            });
+        } catch (QueryException $e) {
+            // Se il database blocca comunque la cancellazione
+            // (per esempio key o altri dati collegati), niente errore 500.
+            report($e);
+
+            return $this->cannotDelete(
+                'Il prodotto ha dati collegati e non si può eliminare. Usa "Disattiva" per toglierlo dallo shop.'
+            );
+        }
 
         return response()->json([
             'success' => true,
@@ -116,5 +165,15 @@ class AdminProductController extends Controller
             'errors' => null,
             'data' => null,
         ]);
+    }
+
+    private function cannotDelete(string $message)
+    {
+        return response()->json([
+            'success' => false,
+            'message' => $message,
+            'errors' => null,
+            'data' => null,
+        ], 409);
     }
 }
