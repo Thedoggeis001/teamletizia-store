@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Order;
+use App\Services\OrderMailer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -13,6 +14,10 @@ use UnexpectedValueException;
 
 class StripeWebhookController extends Controller
 {
+    public function __construct(private OrderMailer $orderMailer)
+    {
+    }
+
     /**
      * POST /api/stripe/webhook
      * Riceve le notifiche di Stripe (firma verificata).
@@ -76,7 +81,7 @@ class StripeWebhookController extends Controller
     }
 
     /**
-     * Pagamento completato: l'ordine diventa pagato e riceve le key.
+     * Pagamento completato: l'ordine diventa pagato, riceve le key e partono le email.
      */
     private function handlePaid(Event $event): void
     {
@@ -125,6 +130,10 @@ class StripeWebhookController extends Controller
             'total_amount' => $order->total_amount,
             'needs_attention' => $order->needs_attention,
         ]);
+
+        // Email al cliente (e all'admin se serve). Ognuna parte una sola volta;
+        // un errore di invio non annulla il pagamento.
+        $this->orderMailer->sendPaidOrderEmails($order);
     }
 
     /**
