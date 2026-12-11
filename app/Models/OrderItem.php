@@ -22,6 +22,12 @@ class OrderItem extends Model
         'unit_price' => 'decimal:2',
     ];
 
+    /**
+     * Ogni modifica a una riga aggiorna anche la data dell'ordine:
+     * così un carrello usato di recente non sembra abbandonato.
+     */
+    protected $touches = ['order'];
+
     /* =======================
      * RELAZIONI
      * ======================= */
