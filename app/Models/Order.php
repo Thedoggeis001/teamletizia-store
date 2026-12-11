@@ -255,7 +255,7 @@ class Order extends Model
     /* =======================
      * PAGAMENTO: PREPARAZIONE
      * Chiamato PRIMA di creare la sessione Stripe.
-     * Fissa i prezzi, calcola il totale, controlla le key e blocca il carrello.
+     * Fissa prezzi e nomi, calcola il totale, controlla le key e blocca il carrello.
      * ======================= */
 
     public function prepareForPayment(): void
@@ -342,7 +342,7 @@ class Order extends Model
             if ($this->status !== self::STATUS_AWAITING_PAYMENT) {
                 $problems[] = "Payment received while order was in status '{$this->status}'.";
 
-                // I prezzi non erano stati fissati: li fissiamo ora
+                // Prezzi e nomi non erano stati fissati: li fissiamo ora
                 $this->load(['items.product', 'items.variant']);
                 $this->snapshotPrices();
                 $this->recalculateTotal();
@@ -403,6 +403,10 @@ class Order extends Model
         return round($price, 2);
     }
 
+    /**
+     * Fissa sulla riga dell'ordine prezzo e nomi attuali di prodotto e variante,
+     * così l'ordine resta corretto anche se in futuro il prodotto viene modificato.
+     */
     protected function snapshotPrices(): void
     {
         $this->loadMissing(['items.product', 'items.variant']);
@@ -410,6 +414,8 @@ class Order extends Model
         foreach ($this->items as $item) {
             $item->update([
                 'unit_price' => $this->unitPriceFor($item),
+                'product_name' => $item->product?->name ?? $item->product_name,
+                'variant_name' => $item->variant?->name ?? $item->variant_name,
             ]);
         }
     }

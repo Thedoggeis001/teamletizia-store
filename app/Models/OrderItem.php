@@ -12,7 +12,9 @@ class OrderItem extends Model
         'product_id',
         'product_variant_id',
         'quantity',
-        'unit_price', // snapshot SOLO a checkout
+        'unit_price',    // fissato al momento del pagamento
+        'product_name',  // nome del prodotto al momento del pagamento
+        'variant_name',  // nome della variante al momento del pagamento
     ];
 
     protected $casts = [
