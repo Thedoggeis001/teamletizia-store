@@ -16,6 +16,7 @@ use App\Http\Controllers\Admin\AdminCouponController;
 use App\Http\Controllers\Admin\AdminProductController;
 use App\Http\Controllers\Admin\AdminProductVariantController;
 use App\Http\Controllers\Admin\AdminProductKeyController;
+use App\Http\Controllers\Admin\AdminShippingController;
 
 /*
 |--------------------------------------------------------------------------
@@ -124,5 +125,10 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
             // Coupon dalla pagina del prodotto
             Route::get('/products/{product}/coupons', [AdminCouponController::class, 'productCoupons']);
             Route::put('/products/{product}/coupons/{coupon}', [AdminCouponController::class, 'setProductCoupon']);
+
+            // Spedizioni: tariffe per zona e soglie di spedizione gratuita
+            Route::get('/shipping', [AdminShippingController::class, 'index']);
+            Route::put('/shipping/{zone}', [AdminShippingController::class, 'updateZone'])
+                ->where('zone', 'italy|europe|world');
         });
 });
