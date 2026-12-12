@@ -4,15 +4,16 @@ namespace App\Services;
 
 use App\Mail\AdminOrderAttentionMail;
 use App\Mail\OrderConfirmationMail;
+use App\Mail\OrderShippedMail;
 use App\Models\Order;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Throwable;
 
 /**
- * Invia le email legate a un ordine pagato.
- * Ogni email parte UNA SOLA VOLTA, anche se Stripe manda lo stesso evento più volte.
- * Un errore di invio non blocca mai il pagamento: viene solo registrato nei log.
+ * Invia le email legate a un ordine.
+ * Ogni email parte UNA SOLA VOLTA, anche se la stessa azione arriva più volte.
+ * Un errore di invio non blocca mai l'operazione: viene solo registrato nei log.
  */
 class OrderMailer
 {
@@ -65,6 +66,25 @@ class OrderMailer
             'attention_email_sent_at',
             fn () => Mail::to($adminEmail)->send(new AdminOrderAttentionMail($order->fresh())),
             'ORDER ATTENTION EMAIL FAILED'
+        );
+    }
+
+    /** Email "Your order has shipped" con il tracking */
+    public function sendShipped(Order $order): bool
+    {
+        $email = $order->user?->email;
+
+        if (! $email) {
+            Log::warning('ORDER SHIPPED EMAIL: customer email missing', ['order_id' => $order->id]);
+
+            return false;
+        }
+
+        return $this->sendOnce(
+            $order,
+            'shipped_email_sent_at',
+            fn () => Mail::to($email)->send(new OrderShippedMail($order->fresh())),
+            'ORDER SHIPPED EMAIL FAILED'
         );
     }
 
