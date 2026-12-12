@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\ProductController;
 
 // Admin controllers
 use App\Http\Controllers\Admin\AdminCouponController;
+use App\Http\Controllers\Admin\AdminOrderController;
 use App\Http\Controllers\Admin\AdminProductController;
 use App\Http\Controllers\Admin\AdminProductVariantController;
 use App\Http\Controllers\Admin\AdminProductKeyController;
@@ -132,6 +133,12 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
             Route::get('/shipping', [AdminShippingController::class, 'index']);
             Route::put('/shipping/{zone}', [AdminShippingController::class, 'updateZone'])
                 ->where('zone', 'italy|europe|world');
+
+            // Ordini: elenco, dettaglio, controllo e key mancanti
+            Route::get('/orders', [AdminOrderController::class, 'index']);
+            Route::get('/orders/{order}', [AdminOrderController::class, 'show']);
+            Route::post('/orders/{order}/review', [AdminOrderController::class, 'review']);
+            Route::post('/orders/{order}/assign-keys', [AdminOrderController::class, 'assignKeys']);
 
             // Ordini da spedire: elenco, dettaglio, spedito, consegnato
             Route::get('/shipments', [AdminShipmentController::class, 'index']);

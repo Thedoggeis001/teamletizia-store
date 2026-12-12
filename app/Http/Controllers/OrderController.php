@@ -9,6 +9,12 @@ class OrderController extends Controller
 {
     use AuthorizesRequests;
 
+    /** Campi solo per l'admin: non vanno mai mostrati al cliente */
+    private const ADMIN_ONLY = [
+        'admin_note',
+        'attention_resolved_at',
+    ];
+
     /**
      * "My orders": solo gli ordini PAGATI dell'utente loggato
      * (niente carrelli, pagamenti in corso o carrelli chiusi),
@@ -22,6 +28,8 @@ class OrderController extends Controller
             ->orderByRaw('COALESCE(paid_at, updated_at) DESC')
             ->get();
 
+        $orders->each->makeHidden(self::ADMIN_ONLY);
+
         return response()->json($orders);
     }
 
@@ -33,7 +41,7 @@ class OrderController extends Controller
         $this->authorize('view', $order);
 
         return response()->json(
-            $order->load(['items.product', 'items.variant'])
+            $order->load(['items.product', 'items.variant'])->makeHidden(self::ADMIN_ONLY)
         );
     }
 

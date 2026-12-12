@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Mail\AdminOrderAttentionMail;
+use App\Mail\KeysReadyMail;
 use App\Mail\OrderConfirmationMail;
 use App\Mail\OrderShippedMail;
 use App\Models\Order;
@@ -12,7 +13,7 @@ use Throwable;
 
 /**
  * Invia le email legate a un ordine.
- * Ogni email parte UNA SOLA VOLTA, anche se la stessa azione arriva più volte.
+ * Conferma, avviso admin ed email "spedito" partono UNA SOLA VOLTA.
  * Un errore di invio non blocca mai l'operazione: viene solo registrato nei log.
  */
 class OrderMailer
@@ -86,6 +87,38 @@ class OrderMailer
             fn () => Mail::to($email)->send(new OrderShippedMail($order->fresh())),
             'ORDER SHIPPED EMAIL FAILED'
         );
+    }
+
+    /**
+     * Email "Your keys are ready" con le key appena assegnate dall'admin.
+     * Parte a ogni assegnazione, ma contiene solo le key nuove.
+     *
+     * @param  array<int, array{product_name: string, key_value: string}>  $keys
+     */
+    public function sendKeysReady(Order $order, array $keys): bool
+    {
+        $email = $order->user?->email;
+
+        if (! $email || count($keys) === 0) {
+            if (! $email) {
+                Log::warning('KEYS READY EMAIL: customer email missing', ['order_id' => $order->id]);
+            }
+
+            return false;
+        }
+
+        try {
+            Mail::to($email)->send(new KeysReadyMail($order, $keys));
+
+            return true;
+        } catch (Throwable $e) {
+            Log::error('KEYS READY EMAIL FAILED', [
+                'order_id' => $order->id,
+                'error' => $e->getMessage(),
+            ]);
+
+            return false;
+        }
     }
 
     /**
