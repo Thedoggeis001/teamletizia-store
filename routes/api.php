@@ -4,12 +4,14 @@ use Illuminate\Support\Facades\Route;
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CartController;
+use App\Http\Controllers\CartCouponController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\StripeController;
 use App\Http\Controllers\StripeWebhookController;
 use App\Http\Controllers\Api\ProductController;
 
 // Admin controllers
+use App\Http\Controllers\Admin\AdminCouponController;
 use App\Http\Controllers\Admin\AdminProductController;
 use App\Http\Controllers\Admin\AdminProductVariantController;
 use App\Http\Controllers\Admin\AdminProductKeyController;
@@ -61,6 +63,11 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::post('/cart/{order}/items', [CartController::class, 'addItem']);
     Route::delete('/cart/{order}/items/{itemId}', [CartController::class, 'removeItem']);
 
+    // Codice sconto (max 10 tentativi al minuto, contro chi prova codici a caso)
+    Route::post('/cart/{order}/coupon', [CartCouponController::class, 'store'])
+        ->middleware('throttle:10,1');
+    Route::delete('/cart/{order}/coupon', [CartCouponController::class, 'destroy']);
+
     // Stripe checkout session (limite: 10 al minuto per utente)
     Route::post('/stripe/checkout/{order}', [StripeController::class, 'createCheckoutSession'])
         ->middleware('throttle:checkout');
@@ -101,5 +108,16 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
             Route::post('/products/{product}/keys', [AdminProductKeyController::class, 'store']);
             Route::post('/products/{product}/keys/import', [AdminProductKeyController::class, 'import']);
             Route::delete('/keys/{key}', [AdminProductKeyController::class, 'destroy']);
+
+            // Coupons
+            Route::get('/coupons', [AdminCouponController::class, 'index']);
+            Route::post('/coupons', [AdminCouponController::class, 'store']);
+            Route::get('/coupons/{coupon}', [AdminCouponController::class, 'show']);
+            Route::put('/coupons/{coupon}', [AdminCouponController::class, 'update']);
+            Route::delete('/coupons/{coupon}', [AdminCouponController::class, 'destroy']);
+
+            // Coupon dalla pagina del prodotto
+            Route::get('/products/{product}/coupons', [AdminCouponController::class, 'productCoupons']);
+            Route::put('/products/{product}/coupons/{coupon}', [AdminCouponController::class, 'setProductCoupon']);
         });
 });

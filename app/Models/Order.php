@@ -37,6 +37,7 @@ class Order extends Model
         'paid_at',
         'needs_attention',
         'attention_note',
+        'coupon_id',
         'coupon_code',
         'discount_type',
         'discount_value',
@@ -75,6 +76,11 @@ class Order extends Model
         return $this->hasMany(ProductKey::class);
     }
 
+    public function coupon(): BelongsTo
+    {
+        return $this->belongsTo(Coupon::class);
+    }
+
     /* =======================
      * CARRELLO (NO PREZZI)
      * ======================= */
@@ -108,6 +114,7 @@ class Order extends Model
             }
 
             $this->normalizeItems();
+            $this->refreshCouponPreview();
         });
     }
 
@@ -132,6 +139,7 @@ class Order extends Model
             ]);
 
             $this->normalizeItems();
+            $this->refreshCouponPreview();
         });
     }
 
@@ -153,6 +161,7 @@ class Order extends Model
             $item->delete();
 
             $this->normalizeItems();
+            $this->refreshCouponPreview();
         });
     }
 
@@ -173,7 +182,133 @@ class Order extends Model
             $item->delete();
 
             $this->normalizeItems();
+            $this->refreshCouponPreview();
         });
+    }
+
+    /* =======================
+     * COUPON
+     * ======================= */
+
+    /**
+     * Applica un codice sconto al carrello.
+     * Lancia StoreException con un messaggio per il cliente se il codice non è valido.
+     */
+    public function applyCoupon(string $code): Coupon
+    {
+        $this->ensurePending();
+
+        $coupon = Coupon::findByCode($code);
+
+        if (! $coupon) {
+            throw new StoreException('This discount code is not valid.');
+        }
+
+        DB::transaction(function () use ($coupon) {
+            static::whereKey($this->id)->lockForUpdate()->first();
+            $this->refresh();
+            $this->ensurePending();
+
+            if (! $this->items()->exists()) {
+                throw new StoreException('Add products to your cart before using a discount code.');
+            }
+
+            [$cartSubtotal, $eligibleSubtotal] = $this->subtotals($coupon);
+
+            $coupon->assertUsableFor($this, $cartSubtotal, $eligibleSubtotal);
+
+            $this->update([
+                'coupon_id' => $coupon->id,
+                'coupon_code' => $coupon->code,
+                'discount_type' => $coupon->discount_type,
+                'discount_value' => $coupon->discount_value,
+                'discount_amount' => $coupon->discountFor($eligibleSubtotal),
+            ]);
+        });
+
+        return $coupon;
+    }
+
+    /** Toglie il codice sconto dal carrello */
+    public function removeCoupon(): void
+    {
+        $this->ensurePending();
+        $this->clearCoupon();
+    }
+
+    protected function clearCoupon(): void
+    {
+        $this->update([
+            'coupon_id' => null,
+            'coupon_code' => null,
+            'discount_type' => null,
+            'discount_value' => null,
+            'discount_amount' => 0,
+        ]);
+    }
+
+    protected function currentCoupon(): ?Coupon
+    {
+        return $this->coupon_id ? Coupon::find($this->coupon_id) : null;
+    }
+
+    /**
+     * Dopo ogni modifica al carrello: ricalcola lo sconto mostrato.
+     * Se il coupon non vale più (es. tolto il prodotto scontato), viene rimosso.
+     */
+    protected function refreshCouponPreview(): void
+    {
+        if (! $this->coupon_id) {
+            return;
+        }
+
+        $coupon = $this->currentCoupon();
+
+        if (! $coupon) {
+            $this->clearCoupon();
+
+            return;
+        }
+
+        [$cartSubtotal, $eligibleSubtotal] = $this->subtotals($coupon);
+
+        try {
+            $coupon->assertUsableFor($this, $cartSubtotal, $eligibleSubtotal);
+
+            $this->update(['discount_amount' => $coupon->discountFor($eligibleSubtotal)]);
+        } catch (StoreException) {
+            $this->clearCoupon();
+        }
+    }
+
+    /**
+     * Prima del pagamento: il coupon vale ancora? Se no, viene tolto
+     * (la rimozione resta salvata) e il cliente riceve un messaggio chiaro.
+     */
+    protected function revalidateCouponBeforePayment(): void
+    {
+        if (! $this->coupon_id && ! $this->coupon_code) {
+            return;
+        }
+
+        $code = (string) $this->coupon_code;
+        $coupon = $this->currentCoupon();
+
+        try {
+            if (! $coupon) {
+                throw new StoreException('This discount code is no longer available.');
+            }
+
+            [$cartSubtotal, $eligibleSubtotal] = $this->subtotals($coupon);
+
+            $coupon->assertUsableFor($this, $cartSubtotal, $eligibleSubtotal);
+        } catch (StoreException $e) {
+            $this->clearCoupon();
+
+            throw new StoreException(
+                "Your discount code {$code} was removed: {$e->getMessage()} Please check your cart and try again."
+            );
+        }
     }
 
     /* =======================
@@ -255,11 +390,19 @@ class Order extends Model
     /* =======================
      * PAGAMENTO: PREPARAZIONE
      * Chiamato PRIMA di creare la sessione Stripe.
-     * Fissa prezzi e nomi, calcola il totale, controlla le key e blocca il carrello.
+     * Ricontrolla il coupon, fissa prezzi e nomi, calcola il totale,
+     * controlla le key e blocca il carrello.
      * ======================= */
 
     public function prepareForPayment(): void
     {
+        $this->refresh();
+
+        if ($this->status === self::STATUS_PENDING) {
+            // Fuori dalla transazione: se il coupon viene tolto, la rimozione resta salvata
+            $this->revalidateCouponBeforePayment();
+        }
+
         DB::transaction(function () {
             // Blocca la riga dell'ordine finché la transazione non finisce
             static::whereKey($this->id)->lockForUpdate()->first();
@@ -361,6 +504,13 @@ class Order extends Model
                 }
             }
 
+            // Coupon "una volta per cliente" usato in due pagamenti contemporanei
+            $coupon = $this->currentCoupon();
+
+            if ($coupon && $coupon->once_per_customer && $this->user_id && $coupon->wasUsedBy((int) $this->user_id, $this->id)) {
+                $problems[] = "Coupon {$this->coupon_code} was already used by this customer in another paid order.";
+            }
+
             $this->update([
                 'status' => self::STATUS_PAID,
                 'payment_reference' => $paymentReference,
@@ -404,6 +554,39 @@ class Order extends Model
     }
 
     /**
+     * Totale del carrello e totale dei soli prodotti scontati dal coupon.
+     * Usa i prezzi fissati se ci sono, altrimenti i prezzi attuali.
+     *
+     * @return array{0: float, 1: float} [totale carrello, totale prodotti scontati]
+     */
+    protected function subtotals(?Coupon $coupon): array
+    {
+        $this->load(['items.product', 'items.variant']);
+
+        $eligibleIds = $coupon ? $coupon->productIds() : [];
+
+        $cartSubtotal = 0.0;
+        $eligibleSubtotal = 0.0;
+
+        foreach ($this->items as $item) {
+            if (! $item->product) {
+                continue;
+            }
+
+            $price = $item->unit_price !== null ? (float) $item->unit_price : $this->unitPriceFor($item);
+            $line = $price * (int) $item->quantity;
+
+            $cartSubtotal += $line;
+
+            if (in_array((int) $item->product_id, $eligibleIds, true)) {
+                $eligibleSubtotal += $line;
+            }
+        }
+
+        return [round($cartSubtotal, 2), round($eligibleSubtotal, 2)];
+    }
+
+    /**
      * Fissa sulla riga dell'ordine prezzo e nomi attuali di prodotto e variante,
      * così l'ordine resta corretto anche se in futuro il prodotto viene modificato.
      */
@@ -420,31 +603,19 @@ class Order extends Model
         }
     }
 
+    /** Totale finale: somma dei prodotti meno lo sconto del coupon (solo sui prodotti scelti) */
     protected function recalculateTotal(): void
     {
-        $subtotal = (float) ($this->items()
-            ->selectRaw('SUM(quantity * unit_price) as subtotal')
-            ->value('subtotal') ?? 0);
+        $coupon = $this->currentCoupon();
 
-        $discount = $this->calculateDiscount($subtotal);
+        [$subtotal, $eligibleSubtotal] = $this->subtotals($coupon);
+
+        $discount = $coupon ? $coupon->discountFor($eligibleSubtotal) : 0.0;
 
         $this->update([
             'discount_amount' => $discount,
             'total_amount' => max(round($subtotal - $discount, 2), 0),
         ]);
-    }
-
-    protected function calculateDiscount(float $subtotal): float
-    {
-        if (! $this->discount_type || ! $this->discount_value) {
-            return 0;
-        }
-
-        $value = (float) $this->discount_value;
-
-        return $this->discount_type === 'percent'
-            ? round($subtotal * ($value / 100), 2)
-            : min($value, $subtotal);
     }
 
     /* =======================
