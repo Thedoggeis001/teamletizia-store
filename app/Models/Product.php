@@ -52,9 +52,12 @@ class Product extends Model
         return $this->hasMany(ProductKey::class, 'product_id');
     }
 
-    /** Peso per la spedizione: quello salvato, altrimenti quello provvisorio */
+    /**
+     * Peso per la spedizione in grammi.
+     * Dall'admin il peso è obbligatorio; se nel database mancasse, conta 0.
+     */
     public function shippingWeightGrams(): int
     {
-        return (int) ($this->weight_grams ?: config('store.default_product_weight_grams', 500));
+        return max(0, (int) ($this->weight_grams ?? config('store.default_product_weight_grams', 0)));
     }
 }

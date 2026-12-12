@@ -144,12 +144,15 @@ class ShippingTest extends TestCase
         }
     }
 
-    public function test_a_product_without_weight_uses_the_default_weight(): void
+    public function test_an_old_product_without_weight_in_the_database_counts_zero_grams(): void
     {
+        // Dall'admin non è più possibile, ma se nel database mancasse il peso non si rompe nulla
         $product = $this->makeProduct('physical', 20, null);
         $order = $this->makeCart([[$product, 3]]);
+        $order->setShippingAddress($this->address('IT'));
 
-        $this->assertSame(1500, $order->totalWeightGrams()); // 3 x 500 g
+        $this->assertSame(0, $order->fresh()->totalWeightGrams());
+        $this->assertEquals(6.0, $order->fresh()->shippingQuote()['amount']);
     }
 
     /* =======================
@@ -370,18 +373,51 @@ class ShippingTest extends TestCase
      * ADMIN: PESO DEI PRODOTTI
      * ======================= */
 
-    public function test_admin_product_weight(): void
+    public function test_admin_cannot_create_a_physical_product_without_weight(): void
     {
         Sanctum::actingAs($this->makeUser(true));
 
-        // Fisico senza peso: 500 g provvisori
+        // Senza peso
         $this->postJson('/api/admin/products', [
             'name' => 'Poster',
             'type' => 'physical',
             'base_price' => 15,
-        ])->assertCreated()->assertJsonPath('data.weight_grams', 500);
+        ])->assertStatus(422)->assertJsonValidationErrors(['weight_grams']);
 
-        // Digitale: nessun peso, anche se inviato
+        // Peso vuoto
+        $this->postJson('/api/admin/products', [
+            'name' => 'Poster',
+            'type' => 'physical',
+            'base_price' => 15,
+            'weight_grams' => null,
+        ])->assertStatus(422)->assertJsonValidationErrors(['weight_grams']);
+
+        // Peso 0 o negativo
+        foreach ([0, -1] as $weight) {
+            $this->postJson('/api/admin/products', [
+                'name' => 'Poster',
+                'type' => 'physical',
+                'base_price' => 15,
+                'weight_grams' => $weight,
+            ])->assertStatus(422)->assertJsonValidationErrors(['weight_grams']);
+        }
+
+        $this->assertSame(0, Product::count());
+    }
+
+    public function test_admin_creates_products_with_the_right_weight(): void
+    {
+        Sanctum::actingAs($this->makeUser(true));
+
+        // Fisico con peso
+        $this->postJson('/api/admin/products', [
+            'name' => 'Box',
+            'type' => 'physical',
+            'base_price' => 40,
+            'weight_grams' => 1200,
+        ])->assertCreated()->assertJsonPath('data.weight_grams', 1200);
+
+        // Digitale: nessun peso, nemmeno se inviato
         $this->postJson('/api/admin/products', [
             'name' => 'Game',
             'type' => 'digital',
@@ -389,12 +425,53 @@ class ShippingTest extends TestCase
             'weight_grams' => 300,
         ])->assertCreated()->assertJsonPath('data.weight_grams', null);
 
-        // Peso non valido
+        // Digitale senza peso: va bene
         $this->postJson('/api/admin/products', [
-            'name' => 'Broken',
-            'type' => 'physical',
-            'base_price' => 15,
-            'weight_grams' => 0,
-        ])->assertStatus(422)->assertJsonValidationErrors(['weight_grams']);
+            'name' => 'Game 2',
+            'type' => 'digital',
+            'base_price' => 20,
+        ])->assertCreated();
+    }
+
+    public function test_admin_cannot_remove_the_weight_of_a_physical_product(): void
+    {
+        Sanctum::actingAs($this->makeUser(true));
+
+        $poster = $this->makeProduct('physical', 15, 300);
+
+        // Cancellare il peso: rifiutato
+        $this->putJson("/api/admin/products/{$poster->id}", ['weight_grams' => null])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['weight_grams']);
+
+        $this->assertSame(300, $poster->fresh()->weight_grams);
+
+        // Disattiva/Riattiva (solo is_active): funziona
+        $this->putJson("/api/admin/products/{$poster->id}", ['is_active' => false])
+            ->assertOk()
+            ->assertJsonPath('data.is_active', false);
+
+        // Cambiare il peso: funziona
+        $this->putJson("/api/admin/products/{$poster->id}", ['weight_grams' => 450])
+            ->assertOk()
+            ->assertJsonPath('data.weight_grams', 450);
+    }
+
+    public function test_a_digital_product_turned_physical_needs_a_weight(): void
+    {
+        Sanctum::actingAs($this->makeUser(true));
+
+        $item = $this->makeProduct('digital', 20);
+
+        $this->putJson("/api/admin/products/{$item->id}", ['type' => 'physical'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['weight_grams']);
+
+        $this->assertSame('digital', $item->fresh()->type);
+
+        $this->putJson("/api/admin/products/{$item->id}", ['type' => 'physical', 'weight_grams' => 250])
+            ->assertOk()
+            ->assertJsonPath('data.type', 'physical')
+            ->assertJsonPath('data.weight_grams', 250);
     }
 }

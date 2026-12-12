@@ -8,6 +8,7 @@ use App\Models\Product;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class AdminProductController extends Controller
 {
@@ -68,19 +69,9 @@ class AdminProductController extends Controller
             'base_price' => ['required', 'numeric', 'min:0'],
             'image_url' => ['nullable', 'string'],
             'is_active' => ['sometimes', 'boolean'],
-            'weight_grams' => ['nullable', 'integer', 'min:1', 'max:100000'],
+            // Obbligatorio solo per i prodotti fisici
+            'weight_grams' => ['required_if:type,physical', 'nullable', 'integer', 'min:1', 'max:100000'],
         ], $this->messages());
-
-        $weight = $validated['weight_grams'] ?? null;
-
-        // Prodotto fisico senza peso: peso provvisorio; digitale: nessun peso
-        if ($validated['type'] === 'physical' && ! $weight) {
-            $weight = (int) config('store.default_product_weight_grams', 500);
-        }
-
-        if ($validated['type'] === 'digital') {
-            $weight = null;
-        }
 
         $product = Product::create([
             'name' => $validated['name'],
@@ -89,7 +80,8 @@ class AdminProductController extends Controller
             'base_price' => $validated['base_price'],
             'image_url' => $validated['image_url'] ?? null,
             'is_active' => (bool) ($validated['is_active'] ?? true),
-            'weight_grams' => $weight,
+            // I digitali non hanno peso
+            'weight_grams' => $validated['type'] === 'physical' ? (int) $validated['weight_grams'] : null,
         ]);
 
         return response()->json([
@@ -116,11 +108,21 @@ class AdminProductController extends Controller
             'weight_grams' => ['nullable', 'integer', 'min:1', 'max:100000'],
         ], $this->messages());
 
+        // Il peso si controlla quando la richiesta cambia peso o tipo
+        // (il modulo "Modifica" li invia sempre). Disattiva/Riattiva invia
+        // solo is_active e funziona sempre.
+        $checksWeight = $request->has('weight_grams') || $request->has('type');
+
         $product->fill($validated);
 
-        // Se diventa fisico senza peso, peso provvisorio
-        if ($product->type === 'physical' && ! $product->weight_grams) {
-            $product->weight_grams = (int) config('store.default_product_weight_grams', 500);
+        if ($product->type === 'digital') {
+            // I digitali non hanno peso
+            $product->weight_grams = null;
+        } elseif ($checksWeight && ($product->weight_grams === null || $product->weight_grams < 1)) {
+            // Fisico senza peso: non si salva
+            throw ValidationException::withMessages([
+                'weight_grams' => [$this->messages()['weight_grams.required_if']],
+            ]);
         }
 
         $product->save();
@@ -190,6 +192,7 @@ class AdminProductController extends Controller
     private function messages(): array
     {
         return [
+            'weight_grams.required_if' => 'Il peso è obbligatorio per i prodotti fisici.',
             'weight_grams.integer' => 'Il peso deve essere un numero intero di grammi.',
             'weight_grams.min' => 'Il peso deve essere almeno 1 grammo.',
             'weight_grams.max' => 'Il peso non può superare 100000 grammi (100 kg).',

@@ -35,9 +35,13 @@ return [
     | Ogni zona ha le sue fasce di peso, impostate dall'admin.
     | I paesi ammessi sono in config/countries.php.
     |
+    | Il peso dei prodotti fisici è obbligatorio (minimo 1 g).
+    | Questo valore serve solo per sicurezza, se nel database
+    | ci fosse un prodotto vecchio senza peso.
+    |
     */
 
-    'default_product_weight_grams' => 500,
+    'default_product_weight_grams' => 0,
 
     'shipping_zones' => [
         'italy' => 'Italia',
