@@ -17,6 +17,7 @@ use App\Http\Controllers\Admin\AdminProductController;
 use App\Http\Controllers\Admin\AdminProductVariantController;
 use App\Http\Controllers\Admin\AdminProductKeyController;
 use App\Http\Controllers\Admin\AdminShippingController;
+use App\Http\Controllers\Admin\AdminStoreSettingsController;
 
 /*
 |--------------------------------------------------------------------------
@@ -130,5 +131,9 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
             Route::get('/shipping', [AdminShippingController::class, 'index']);
             Route::put('/shipping/{zone}', [AdminShippingController::class, 'updateZone'])
                 ->where('zone', 'italy|europe|world');
+
+            // Impostazioni del negozio (soglia "Only X left")
+            Route::get('/settings', [AdminStoreSettingsController::class, 'show']);
+            Route::put('/settings', [AdminStoreSettingsController::class, 'update']);
         });
 });

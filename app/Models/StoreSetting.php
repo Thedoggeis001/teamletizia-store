@@ -9,6 +9,9 @@ use Illuminate\Database\Eloquent\Model;
  */
 class StoreSetting extends Model
 {
+    /** Soglia per l'avviso "Only X left" */
+    public const LOW_STOCK_THRESHOLD = 'low_stock_threshold';
+
     protected $primaryKey = 'key';
     protected $keyType = 'string';
     public $incrementing = false;
@@ -46,6 +49,20 @@ class StoreSetting extends Model
         }
 
         $amount = (float) $value;
+
+        return $amount > 0 ? $amount : null;
+    }
+
+    /** Da quanti pezzi in giù mostrare "Only X left" (null = mai) */
+    public static function lowStockThreshold(): ?int
+    {
+        $value = static::getValue(self::LOW_STOCK_THRESHOLD);
+
+        if ($value === null || trim($value) === '' || ! is_numeric($value)) {
+            return null;
+        }
+
+        $amount = (int) $value;
 
         return $amount > 0 ? $amount : null;
     }

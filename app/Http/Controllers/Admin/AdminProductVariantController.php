@@ -15,19 +15,22 @@ class AdminProductVariantController extends Controller
             'name' => ['required', 'string', 'max:255'],
             'price' => ['nullable', 'numeric', 'min:0'],
             'additional_cost' => ['nullable', 'numeric', 'min:0'],
-        ]);
+            // Quantità in magazzino della variante (vuota = illimitata)
+            'stock_quantity' => ['nullable', 'integer', 'min:0', 'max:1000000'],
+        ], $this->messages());
 
         $variant = $product->variants()->create([
             'name' => $validated['name'],
             'price' => $validated['price'] ?? null,
             'additional_cost' => $validated['additional_cost'] ?? null,
+            'stock_quantity' => isset($validated['stock_quantity']) ? (int) $validated['stock_quantity'] : null,
         ]);
 
         return response()->json([
             'success' => true,
             'message' => 'Variant created.',
             'errors' => null,
-            'data' => $variant,
+            'data' => $variant->fresh(),
         ], 201);
     }
 
@@ -37,7 +40,8 @@ class AdminProductVariantController extends Controller
             'name' => ['sometimes', 'string', 'max:255'],
             'price' => ['nullable', 'numeric', 'min:0'],
             'additional_cost' => ['nullable', 'numeric', 'min:0'],
-        ]);
+            'stock_quantity' => ['nullable', 'integer', 'min:0', 'max:1000000'],
+        ], $this->messages());
 
         $variant->fill($validated);
         $variant->save();
@@ -60,5 +64,14 @@ class AdminProductVariantController extends Controller
             'errors' => null,
             'data' => null,
         ]);
+    }
+
+    private function messages(): array
+    {
+        return [
+            'stock_quantity.integer' => 'La quantità deve essere un numero intero.',
+            'stock_quantity.min' => 'La quantità non può essere negativa.',
+            'stock_quantity.max' => 'La quantità non può superare 1000000.',
+        ];
     }
 }

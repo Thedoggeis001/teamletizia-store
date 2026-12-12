@@ -28,6 +28,7 @@ class AdminProductController extends Controller
         $isActive = $validated['is_active'] ?? null;
 
         $products = Product::query()
+            ->with(['variants' => fn ($query) => $query->orderBy('id')])
             ->when($type, fn ($query) => $query->where('type', $type))
             ->when($isActive !== null, fn ($query) => $query->where('is_active', (bool) $isActive))
             ->when($q, function ($query) use ($q) {
@@ -50,7 +51,7 @@ class AdminProductController extends Controller
 
     public function show(Product $product)
     {
-        $product->load('variants');
+        $product->load(['variants' => fn ($query) => $query->orderBy('id')]);
 
         return response()->json([
             'success' => true,
@@ -71,7 +72,11 @@ class AdminProductController extends Controller
             'is_active' => ['sometimes', 'boolean'],
             // Obbligatorio solo per i prodotti fisici
             'weight_grams' => ['required_if:type,physical', 'nullable', 'integer', 'min:1', 'max:100000'],
+            // Quantità in magazzino (vuota = illimitata), solo per i fisici
+            'stock_quantity' => ['nullable', 'integer', 'min:0', 'max:1000000'],
         ], $this->messages());
+
+        $isPhysical = $validated['type'] === 'physical';
 
         $product = Product::create([
             'name' => $validated['name'],
@@ -80,15 +85,16 @@ class AdminProductController extends Controller
             'base_price' => $validated['base_price'],
             'image_url' => $validated['image_url'] ?? null,
             'is_active' => (bool) ($validated['is_active'] ?? true),
-            // I digitali non hanno peso
-            'weight_grams' => $validated['type'] === 'physical' ? (int) $validated['weight_grams'] : null,
+            // I digitali non hanno né peso né magazzino (usano le key)
+            'weight_grams' => $isPhysical ? (int) $validated['weight_grams'] : null,
+            'stock_quantity' => $isPhysical && isset($validated['stock_quantity']) ? (int) $validated['stock_quantity'] : null,
         ]);
 
         return response()->json([
             'success' => true,
             'message' => 'Product created.',
             'errors' => null,
-            'data' => $product,
+            'data' => $product->fresh(),
         ], 201);
     }
 
@@ -106,6 +112,7 @@ class AdminProductController extends Controller
             'image_url' => ['nullable', 'string'],
             'is_active' => ['sometimes', 'boolean'],
             'weight_grams' => ['nullable', 'integer', 'min:1', 'max:100000'],
+            'stock_quantity' => ['nullable', 'integer', 'min:0', 'max:1000000'],
         ], $this->messages());
 
         // Il peso si controlla quando la richiesta cambia peso o tipo
@@ -116,8 +123,9 @@ class AdminProductController extends Controller
         $product->fill($validated);
 
         if ($product->type === 'digital') {
-            // I digitali non hanno peso
+            // I digitali non hanno né peso né magazzino
             $product->weight_grams = null;
+            $product->stock_quantity = null;
         } elseif ($checksWeight && ($product->weight_grams === null || $product->weight_grams < 1)) {
             // Fisico senza peso: non si salva
             throw ValidationException::withMessages([
@@ -196,6 +204,9 @@ class AdminProductController extends Controller
             'weight_grams.integer' => 'Il peso deve essere un numero intero di grammi.',
             'weight_grams.min' => 'Il peso deve essere almeno 1 grammo.',
             'weight_grams.max' => 'Il peso non può superare 100000 grammi (100 kg).',
+            'stock_quantity.integer' => 'La quantità deve essere un numero intero.',
+            'stock_quantity.min' => 'La quantità non può essere negativa.',
+            'stock_quantity.max' => 'La quantità non può superare 1000000.',
         ];
     }
 

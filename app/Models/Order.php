@@ -22,7 +22,7 @@ class Order extends Model
     public const STATUS_FAILED = 'failed';
     public const STATUS_CANCELLED = 'cancelled';
 
-    /** Stato della spedizione dopo il pagamento (gli altri arrivano con Sendcloud) */
+    /** Stato della spedizione dopo il pagamento */
     public const SHIPPING_TO_SHIP = 'to_ship';
 
     /** Importo minimo accettato da Stripe (euro) */
@@ -114,10 +114,12 @@ class Order extends Model
                 ->lockForUpdate()
                 ->first();
 
-            if ($item) {
-                $newQuantity = $item->quantity + $quantity;
-                $this->ensureValidQuantity($newQuantity);
+            $newQuantity = $item ? $item->quantity + $quantity : $quantity;
 
+            $this->ensureValidQuantity($newQuantity);
+            $this->ensureStockFor($product, $variantId, $newQuantity);
+
+            if ($item) {
                 $item->update([
                     'quantity' => $newQuantity,
                 ]);
@@ -149,6 +151,8 @@ class Order extends Model
             if (! $item) {
                 throw new StoreException('This product is not in your cart.');
             }
+
+            $this->ensureStockFor($product, $variantId, $quantity);
 
             $item->update([
                 'quantity' => $quantity,
@@ -477,6 +481,116 @@ class Order extends Model
     }
 
     /* =======================
+     * MAGAZZINO
+     * Quantità per variante (o sul prodotto se non ha varianti); null = illimitata.
+     * Si controlla nel carrello e prima del pagamento; si scala solo a pagamento ricevuto.
+     * ======================= */
+
+    /** Pezzi disponibili per prodotto/variante (null = illimitati, o prodotto digitale) */
+    protected function availableStock(Product $product, ?int $variantId): ?int
+    {
+        if ($product->type !== 'physical') {
+            return null;
+        }
+
+        $stock = $variantId !== null
+            ? ProductVariant::whereKey($variantId)->value('stock_quantity')
+            : Product::whereKey($product->id)->value('stock_quantity');
+
+        return $stock === null ? null : (int) $stock;
+    }
+
+    /** Nome da mostrare al cliente: "Prodotto (Variante)" */
+    protected function stockItemName(Product $product, ?int $variantId): string
+    {
+        $variantName = $variantId !== null ? ProductVariant::whereKey($variantId)->value('name') : null;
+
+        return $variantName ? "{$product->name} ({$variantName})" : $product->name;
+    }
+
+    /** Lancia un errore se non ci sono abbastanza pezzi per la quantità richiesta */
+    protected function ensureStockFor(Product $product, ?int $variantId, int $quantity): void
+    {
+        $available = $this->availableStock($product, $variantId);
+
+        if ($available === null) {
+            return;
+        }
+
+        $name = $this->stockItemName($product, $variantId);
+
+        if ($available <= 0) {
+            throw new StoreException("Sorry, \"{$name}\" is out of stock.");
+        }
+
+        if ($quantity > $available) {
+            throw new StoreException("Only {$available} left in stock for \"{$name}\".");
+        }
+    }
+
+    /** Prodotti fisici del carrello raggruppati per prodotto + variante */
+    protected function physicalLines(): Collection
+    {
+        $this->loadMissing(['items.product', 'items.variant']);
+
+        return $this->items
+            ->filter(fn ($item) => $item->product && $item->product->type === 'physical')
+            ->groupBy(fn ($item) => $item->product_id . ':' . ($item->product_variant_id ?? 'none'));
+    }
+
+    /** Prima del pagamento: c'è ancora abbastanza magazzino per tutto il carrello? */
+    protected function ensureStockAvailable(): void
+    {
+        foreach ($this->physicalLines() as $group) {
+            $first = $group->first();
+
+            $this->ensureStockFor(
+                $first->product,
+                $first->product_variant_id !== null ? (int) $first->product_variant_id : null,
+                (int) $group->sum('quantity')
+            );
+        }
+    }
+
+    /**
+     * A pagamento ricevuto: scala il magazzino. Restituisce i problemi (vuoto se tutto ok).
+     * Se due clienti hanno pagato l'ultimo pezzo, il secondo ordine viene segnalato.
+     */
+    protected function deductStock(): array
+    {
+        $problems = [];
+
+        foreach ($this->physicalLines() as $group) {
+            $first = $group->first();
+            $quantity = (int) $group->sum('quantity');
+
+            $row = $first->product_variant_id !== null
+                ? ProductVariant::whereKey($first->product_variant_id)->lockForUpdate()->first()
+                : Product::whereKey($first->product_id)->lockForUpdate()->first();
+
+            if (! $row || $row->stock_quantity === null) {
+                continue;
+            }
+
+            $stock = (int) $row->stock_quantity;
+            $label = $first->product_name ?: ($first->product?->name ?? "#{$first->product_id}");
+
+            if ($first->variant_name) {
+                $label .= " ({$first->variant_name})";
+            }
+
+            if ($stock < $quantity) {
+                $problems[] = "Not enough stock for {$label}: needed {$quantity}, available {$stock}.";
+                $row->forceFill(['stock_quantity' => 0])->save();
+            } else {
+                $row->forceFill(['stock_quantity' => $stock - $quantity])->save();
+            }
+        }
+
+        return $problems;
+    }
+
+    /* =======================
      * NORMALIZZAZIONE
      * ======================= */
 
@@ -549,14 +663,17 @@ class Order extends Model
             if (! $variant) {
                 throw new StoreException('Invalid variant.');
             }
+        } elseif ($product->type === 'physical' && $product->variants()->exists()) {
+            // Prodotto fisico con varianti (es. taglie): la variante è obbligatoria
+            throw new StoreException('Please choose a variant.');
         }
     }
 
     /* =======================
      * PAGAMENTO: PREPARAZIONE
      * Chiamato PRIMA di creare la sessione Stripe.
-     * Ricontrolla il coupon, fissa prezzi e nomi, calcola spedizione e totale,
-     * controlla le key e blocca il carrello.
+     * Ricontrolla coupon, key e magazzino, fissa prezzi e nomi,
+     * calcola spedizione e totale e blocca il carrello.
      * ======================= */
 
     public function prepareForPayment(): void
@@ -590,6 +707,7 @@ class Order extends Model
             }
 
             $this->ensureKeysAvailable();
+            $this->ensureStockAvailable();
             $this->snapshotPrices();
             $this->applyShipping();
             $this->recalculateTotal();
@@ -692,6 +810,7 @@ class Order extends Model
             ]);
 
             $problems = array_merge($problems, $this->assignProductKeys());
+            $problems = array_merge($problems, $this->deductStock());
 
             if (! empty($problems)) {
                 $this->update([

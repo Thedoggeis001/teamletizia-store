@@ -15,11 +15,13 @@ class ProductVariant extends Model
         'name',
         'price',
         'additional_cost',
+        'stock_quantity',
     ];
 
     protected $casts = [
         'price' => 'decimal:2',
         'additional_cost' => 'decimal:2',
+        'stock_quantity' => 'int',
     ];
 
     public function product(): BelongsTo

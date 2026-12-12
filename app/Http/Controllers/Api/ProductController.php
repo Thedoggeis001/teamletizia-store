@@ -2,21 +2,21 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Controllers\Controller;
 use App\Http\Resources\ProductResource;
 use App\Models\Product;
-use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 
 class ProductController extends Controller
 {
     /**
      * GET /api/products
-     * Public list (frontend-ready)
-     * - pagination: ?page= & ?per_page=
-     * - search: ?q=
-     * - filter: ?type=digital|physical
-     * - sort: ?sort=name|base_price|created_at & ?dir=asc|desc
-     * - only is_active = true
+     * Elenco pubblico (solo prodotti attivi)
+     * - paginazione: ?page= & ?per_page=
+     * - ricerca: ?q=
+     * - filtro: ?type=digital|physical
+     * - ordine: ?sort=name|base_price|created_at & ?dir=asc|desc
+     * - include varianti, magazzino e "esaurito"
      */
     public function index(Request $request)
     {
@@ -34,7 +34,7 @@ class ProductController extends Controller
         $type = $validated['type'] ?? null;
 
         $sort = $validated['sort'] ?? 'created_at';
-        $dir  = $validated['dir'] ?? 'desc';
+        $dir = $validated['dir'] ?? 'desc';
 
         // whitelist anti SQL injection
         $sortMap = [
@@ -46,6 +46,10 @@ class ProductController extends Controller
 
         $products = Product::query()
             ->where('is_active', true)
+            ->with(['variants' => fn ($query) => $query->orderBy('id')])
+            ->withExists([
+                'keys as has_keys' => fn ($query) => $query->where('is_used', false)->whereNull('order_id'),
+            ])
             ->when($type, fn ($query) => $query->where('type', $type))
             ->when($q, function ($query) use ($q) {
                 $query->where(function ($sub) use ($q) {
@@ -67,33 +71,30 @@ class ProductController extends Controller
 
     /**
      * GET /api/products/{product}
-     * Public show (frontend-ready)
-     * - 404 if not active
-     * - includes variants
-     * - includes has_keys for digital products
+     * Dettaglio pubblico
+     * - 404 se non attivo
+     * - include varianti con il loro magazzino
+     * - include has_keys per i prodotti digitali
      */
     public function show(Product $product)
     {
         abort_unless($product->is_active, 404);
 
         $product->load([
-            'variants' => function ($q) {
-                // Se hai is_active sulle varianti, scommenta:
-                // $q->where('is_active', true);
-                $q->orderBy('id');
-            }
+            'variants' => fn ($query) => $query->orderBy('id'),
         ]);
 
         $hasKeys = false;
 
-        // Disponibilità keys per digital: is_used = false
+        // Key libere: non usate e non assegnate a un ordine
         if ($product->type === 'digital') {
             $hasKeys = $product->keys()
                 ->where('is_used', false)
+                ->whereNull('order_id')
                 ->exists();
         }
 
-        // property runtime letta dal ProductResource
+        // Valore letto da ProductResource e da Product::isSoldOut()
         $product->has_keys = $hasKeys;
 
         return response()->json([
@@ -104,4 +105,3 @@ class ProductController extends Controller
         ]);
     }
 }
-
