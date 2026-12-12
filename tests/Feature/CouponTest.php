@@ -74,6 +74,7 @@ class CouponTest extends TestCase
         return $coupon;
     }
 
+    /** Carrello con indirizzo di spedizione (spedizione a 0 € nei test) */
     private function makeCart(array $lines, ?User $user = null): Order
     {
         $order = Order::forceCreate([
@@ -81,6 +82,8 @@ class CouponTest extends TestCase
             'status' => Order::STATUS_PENDING,
             'total_amount' => 0,
         ]);
+
+        $order = $this->withShippingAddress($order);
 
         foreach ($lines as [$product, $quantity]) {
             $order->addProduct($product, $quantity);

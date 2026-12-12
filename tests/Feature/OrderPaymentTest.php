@@ -29,13 +29,16 @@ class OrderPaymentTest extends TestCase
         ]);
     }
 
+    /** Carrello vuoto con indirizzo di spedizione (spedizione a 0 € nei test) */
     private function makeCart(?User $user = null): Order
     {
-        return Order::forceCreate([
+        $order = Order::forceCreate([
             'user_id' => ($user ?? $this->makeUser())->id,
             'status' => Order::STATUS_PENDING,
             'total_amount' => 0,
         ]);
+
+        return $this->withShippingAddress($order);
     }
 
     private function makeProduct(string $type = 'digital', float $price = 20, bool $active = true): Product

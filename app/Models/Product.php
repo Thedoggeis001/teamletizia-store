@@ -22,6 +22,7 @@ class Product extends Model
         'type',
         'image_url',
         'is_active',
+        'weight_grams',
     ];
 
     /**
@@ -31,7 +32,8 @@ class Product extends Model
      */
     protected $casts = [
         'base_price' => 'decimal:2',
-        'is_active'  => 'boolean',
+        'is_active' => 'boolean',
+        'weight_grams' => 'int',
     ];
 
     /**
@@ -48,5 +50,11 @@ class Product extends Model
     public function keys(): HasMany
     {
         return $this->hasMany(ProductKey::class, 'product_id');
+    }
+
+    /** Peso per la spedizione: quello salvato, altrimenti quello provvisorio */
+    public function shippingWeightGrams(): int
+    {
+        return (int) ($this->weight_grams ?: config('store.default_product_weight_grams', 500));
     }
 }

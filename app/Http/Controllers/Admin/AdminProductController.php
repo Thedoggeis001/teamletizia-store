@@ -68,7 +68,19 @@ class AdminProductController extends Controller
             'base_price' => ['required', 'numeric', 'min:0'],
             'image_url' => ['nullable', 'string'],
             'is_active' => ['sometimes', 'boolean'],
-        ]);
+            'weight_grams' => ['nullable', 'integer', 'min:1', 'max:100000'],
+        ], $this->messages());
+
+        $weight = $validated['weight_grams'] ?? null;
+
+        // Prodotto fisico senza peso: peso provvisorio; digitale: nessun peso
+        if ($validated['type'] === 'physical' && ! $weight) {
+            $weight = (int) config('store.default_product_weight_grams', 500);
+        }
+
+        if ($validated['type'] === 'digital') {
+            $weight = null;
+        }
 
         $product = Product::create([
             'name' => $validated['name'],
@@ -77,6 +89,7 @@ class AdminProductController extends Controller
             'base_price' => $validated['base_price'],
             'image_url' => $validated['image_url'] ?? null,
             'is_active' => (bool) ($validated['is_active'] ?? true),
+            'weight_grams' => $weight,
         ]);
 
         return response()->json([
@@ -100,9 +113,16 @@ class AdminProductController extends Controller
             'base_price' => ['sometimes', 'numeric', 'min:0'],
             'image_url' => ['nullable', 'string'],
             'is_active' => ['sometimes', 'boolean'],
-        ]);
+            'weight_grams' => ['nullable', 'integer', 'min:1', 'max:100000'],
+        ], $this->messages());
 
         $product->fill($validated);
+
+        // Se diventa fisico senza peso, peso provvisorio
+        if ($product->type === 'physical' && ! $product->weight_grams) {
+            $product->weight_grams = (int) config('store.default_product_weight_grams', 500);
+        }
+
         $product->save();
 
         return response()->json([
@@ -165,6 +185,15 @@ class AdminProductController extends Controller
             'errors' => null,
             'data' => null,
         ]);
+    }
+
+    private function messages(): array
+    {
+        return [
+            'weight_grams.integer' => 'Il peso deve essere un numero intero di grammi.',
+            'weight_grams.min' => 'Il peso deve essere almeno 1 grammo.',
+            'weight_grams.max' => 'Il peso non può superare 100000 grammi (100 kg).',
+        ];
     }
 
     private function cannotDelete(string $message)

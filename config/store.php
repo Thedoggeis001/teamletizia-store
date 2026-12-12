@@ -26,4 +26,53 @@ return [
 
     'site_url' => rtrim((string) env('STORE_SITE_URL', 'https://teamletizia-next.vercel.app'), '/'),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Spedizioni
+    |--------------------------------------------------------------------------
+    |
+    | Tre zone: Italia, Europa (gli altri paesi dell'Unione Europea) e Resto del mondo.
+    | Ogni zona ha le sue fasce di peso, impostate dall'admin.
+    | I paesi ammessi sono in config/countries.php.
+    |
+    */
+
+    'default_product_weight_grams' => 500,
+
+    'shipping_zones' => [
+        'italy' => 'Italia',
+        'europe' => 'Europa (UE)',
+        'world' => 'Resto del mondo',
+    ],
+
+    // Unione Europea senza l'Italia (codice ISO => nome in inglese)
+    'europe_countries' => [
+        'AT' => 'Austria',
+        'BE' => 'Belgium',
+        'BG' => 'Bulgaria',
+        'HR' => 'Croatia',
+        'CY' => 'Cyprus',
+        'CZ' => 'Czechia',
+        'DK' => 'Denmark',
+        'EE' => 'Estonia',
+        'FI' => 'Finland',
+        'FR' => 'France',
+        'DE' => 'Germany',
+        'GR' => 'Greece',
+        'HU' => 'Hungary',
+        'IE' => 'Ireland',
+        'LV' => 'Latvia',
+        'LT' => 'Lithuania',
+        'LU' => 'Luxembourg',
+        'MT' => 'Malta',
+        'NL' => 'Netherlands',
+        'PL' => 'Poland',
+        'PT' => 'Portugal',
+        'RO' => 'Romania',
+        'SK' => 'Slovakia',
+        'SI' => 'Slovenia',
+        'ES' => 'Spain',
+        'SE' => 'Sweden',
+    ],
+
 ];

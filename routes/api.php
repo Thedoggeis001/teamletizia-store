@@ -5,6 +5,7 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CartController;
 use App\Http\Controllers\CartCouponController;
+use App\Http\Controllers\CartShippingController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\StripeController;
 use App\Http\Controllers\StripeWebhookController;
@@ -67,6 +68,10 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::post('/cart/{order}/coupon', [CartCouponController::class, 'store'])
         ->middleware('throttle:10,1');
     Route::delete('/cart/{order}/coupon', [CartCouponController::class, 'destroy']);
+
+    // Spedizione: preventivo e indirizzo
+    Route::get('/cart/{order}/shipping', [CartShippingController::class, 'show']);
+    Route::put('/cart/{order}/shipping-address', [CartShippingController::class, 'update']);
 
     // Stripe checkout session (limite: 10 al minuto per utente)
     Route::post('/stripe/checkout/{order}', [StripeController::class, 'createCheckoutSession'])

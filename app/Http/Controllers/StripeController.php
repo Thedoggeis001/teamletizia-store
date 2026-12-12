@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Order;
+use App\Models\ShippingRate;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -71,14 +72,14 @@ class StripeController extends Controller
             return $this->fail('This order can no longer be paid.', 422);
         }
 
-        // 2) Fissa prezzi e totale, controlla le key, blocca il carrello.
-        //    In caso di problemi (es. esaurito) lancia StoreException → 422 con il messaggio.
+        // 2) Fissa prezzi, spedizione e totale, controlla le key, blocca il carrello.
+        //    In caso di problemi (es. esaurito, indirizzo mancante) lancia StoreException -> 422.
         $order->prepareForPayment();
         $order->refresh()->load(['items.product', 'items.variant']);
 
         $lineItems = $order->items->map(function ($item) {
-            $productName = $item->product?->name ?? 'Product';
-            $variantName = $item->variant?->name;
+            $productName = $item->product_name ?: ($item->product?->name ?? 'Product');
+            $variantName = $item->variant_name ?: $item->variant?->name;
 
             return [
                 'price_data' => [
@@ -91,6 +92,22 @@ class StripeController extends Controller
                 'quantity' => (int) $item->quantity,
             ];
         })->values()->all();
+
+        // Spedizione: una riga in più (se è gratuita non serve)
+        $shippingCents = (int) round(((float) $order->shipping_amount) * 100);
+
+        if ($shippingCents > 0) {
+            $lineItems[] = [
+                'price_data' => [
+                    'currency' => 'eur',
+                    'product_data' => [
+                        'name' => $this->shippingLabel($order),
+                    ],
+                    'unit_amount' => $shippingCents,
+                ],
+                'quantity' => 1,
+            ];
+        }
 
         $metadata = [
             'order_id' => (string) $order->id,
@@ -111,7 +128,8 @@ class StripeController extends Controller
         ];
 
         try {
-            // Sconto (coupon): lo passiamo a Stripe come buono monouso di importo fisso
+            // Sconto (coupon): lo passiamo a Stripe come buono monouso di importo fisso.
+            // Non supera mai il prezzo dei prodotti, quindi il totale torna sempre.
             $discountCents = (int) round(((float) $order->discount_amount) * 100);
 
             if ($discountCents > 0) {
@@ -191,6 +209,16 @@ class StripeController extends Controller
             'success' => true,
             'data' => ['status' => Order::STATUS_PENDING],
         ]);
+    }
+
+    /** Nome della riga di spedizione su Stripe (in inglese, la vede il cliente) */
+    private function shippingLabel(Order $order): string
+    {
+        return match ($order->shipping_zone) {
+            ShippingRate::ZONE_ITALY => 'Shipping - Italy',
+            ShippingRate::ZONE_EUROPE => 'Shipping - Europe',
+            default => 'Shipping - Worldwide',
+        };
     }
 
     private function sessionResponse(Session $session): JsonResponse

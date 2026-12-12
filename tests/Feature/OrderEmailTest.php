@@ -82,6 +82,9 @@ class OrderEmailTest extends TestCase
             'total_amount' => 0,
         ]);
 
+        // Indirizzo di spedizione (spedizione a 0 € nei test)
+        $order = $this->withShippingAddress($order);
+
         foreach ($lines as [$product, $quantity]) {
             $order->addProduct($product, $quantity);
         }

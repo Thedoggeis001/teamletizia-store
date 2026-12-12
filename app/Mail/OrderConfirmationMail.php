@@ -12,7 +12,7 @@ use Illuminate\Support\Collection;
 
 /**
  * Email al cliente dopo il pagamento: riepilogo di TUTTI i prodotti,
- * key per i digitali, avviso di spedizione per i fisici.
+ * key per i digitali, spedizione e indirizzo per i fisici.
  */
 class OrderConfirmationMail extends Mailable
 {
@@ -34,6 +34,7 @@ class OrderConfirmationMail extends Mailable
         $order = $this->order->loadMissing(['items.product', 'items.variant', 'productKeys', 'user']);
 
         $lines = $this->buildLines($order);
+        $hasPhysical = $lines->contains(fn (array $line) => ! $line['digital']);
 
         return new Content(
             markdown: 'mail.orders.confirmation',
@@ -42,10 +43,12 @@ class OrderConfirmationMail extends Mailable
                 'customerName' => $order->user?->name,
                 'lines' => $lines,
                 'hasDigital' => $lines->contains(fn (array $line) => $line['digital']),
-                'hasPhysical' => $lines->contains(fn (array $line) => ! $line['digital']),
+                'hasPhysical' => $hasPhysical,
                 'discount' => (float) ($order->discount_amount ?? 0),
+                'shipping' => (float) ($order->shipping_amount ?? 0),
                 'total' => (float) $order->total_amount,
                 'paidAt' => $order->paid_at?->timezone('Europe/Rome')->format('j M Y, H:i'),
+                'addressLines' => $hasPhysical ? $this->addressLines($order) : [],
                 'orderUrl' => config('store.site_url') . '/account/orders/' . $order->id,
             ],
         );
@@ -86,6 +89,36 @@ class OrderConfirmationMail extends Mailable
                 'missingKeys' => $isDigital ? max(0, $quantity - count($keys)) : 0,
             ];
         });
+    }
+
+    /** Indirizzo di spedizione, una riga per elemento */
+    private function addressLines(Order $order): array
+    {
+        if (! $order->hasShippingAddress()) {
+            return [];
+        }
+
+        return array_values(array_filter([
+            $order->shipping_name,
+            $order->shipping_line1,
+            $order->shipping_line2,
+            trim($order->shipping_postal_code . ' ' . $order->shipping_city),
+            $this->countryName((string) $order->shipping_country),
+        ]));
+    }
+
+    /** Nome del paese in inglese (se PHP lo sa), altrimenti il codice */
+    private function countryName(string $code): string
+    {
+        if (class_exists(\Locale::class)) {
+            $name = \Locale::getDisplayRegion('-' . $code, 'en');
+
+            if (is_string($name) && $name !== '' && $name !== $code) {
+                return $name;
+            }
+        }
+
+        return $code;
     }
 
     /** Toglie i caratteri che romperebbero la tabella dell'email */

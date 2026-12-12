@@ -16,6 +16,7 @@ class ProductResource extends JsonResource
             'image_url' => $this->image_url,
             'type' => $this->type,
             'base_price' => (float) $this->base_price,
+            'weight_grams' => $this->type === 'physical' ? $this->weight_grams : null,
 
             'has_keys' => $this->when(
                 isset($this->resource->has_keys),

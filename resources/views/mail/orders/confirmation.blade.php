@@ -14,6 +14,9 @@ your payment has been received and your order **#{{ $order->id }}** is confirmed
 @if ($discount > 0)
 | Discount | | -€{{ number_format($discount, 2) }} |
 @endif
+@if ($hasPhysical)
+| Shipping | | {{ $shipping > 0 ? '€' . number_format($shipping, 2) : 'Free' }} |
+@endif
 | **Total** | | **€{{ number_format($total, 2) }}** |
 </x-mail::table>
 
@@ -45,7 +48,17 @@ Paid on {{ $paidAt }}.
 @if ($hasPhysical)
 ## Shipping
 
-We're preparing your physical items. We'll email you when your order ships.
+@if (count($addressLines))
+Your physical items will be shipped to:
+
+<x-mail::panel>
+@foreach ($addressLines as $addressLine)
+{{ $addressLine }}<br>
+@endforeach
+</x-mail::panel>
+
+@endif
+We're preparing your order. We'll email you when your order ships.
 
 @endif
 <x-mail::button :url="$orderUrl">

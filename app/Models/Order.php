@@ -22,6 +22,9 @@ class Order extends Model
     public const STATUS_FAILED = 'failed';
     public const STATUS_CANCELLED = 'cancelled';
 
+    /** Stato della spedizione dopo il pagamento (gli altri arrivano con Sendcloud) */
+    public const SHIPPING_TO_SHIP = 'to_ship';
+
     /** Importo minimo accettato da Stripe (euro) */
     public const STRIPE_MIN_AMOUNT = 0.50;
 
@@ -42,12 +45,25 @@ class Order extends Model
         'discount_type',
         'discount_value',
         'discount_amount',
+        'shipping_amount',
+        'shipping_zone',
+        'shipping_weight_grams',
+        'shipping_name',
+        'shipping_line1',
+        'shipping_line2',
+        'shipping_postal_code',
+        'shipping_city',
+        'shipping_country',
+        'shipping_phone',
+        'shipping_status',
     ];
 
     protected $casts = [
         'total_amount' => 'decimal:2',
         'discount_value' => 'decimal:2',
         'discount_amount' => 'decimal:2',
+        'shipping_amount' => 'decimal:2',
+        'shipping_weight_grams' => 'int',
         'paid_at' => 'datetime',
         'needs_attention' => 'boolean',
     ];
@@ -312,6 +328,155 @@ class Order extends Model
     }
 
     /* =======================
+     * SPEDIZIONE
+     * ======================= */
+
+    /** Nel carrello c'è almeno un prodotto fisico? */
+    public function requiresShipping(): bool
+    {
+        $this->loadMissing('items.product');
+
+        return $this->items->contains(fn ($item) => $item->product && $item->product->type === 'physical');
+    }
+
+    /** Peso totale dei prodotti fisici, in grammi */
+    public function totalWeightGrams(): int
+    {
+        $this->loadMissing('items.product');
+
+        return (int) $this->items
+            ->filter(fn ($item) => $item->product && $item->product->type === 'physical')
+            ->sum(fn ($item) => $item->product->shippingWeightGrams() * (int) $item->quantity);
+    }
+
+    public function hasShippingAddress(): bool
+    {
+        return filled($this->shipping_name)
+            && filled($this->shipping_line1)
+            && filled($this->shipping_postal_code)
+            && filled($this->shipping_city)
+            && filled($this->shipping_country);
+    }
+
+    /** Indirizzo di spedizione in formato semplice (per il sito e le email) */
+    public function shippingAddress(): array
+    {
+        return [
+            'name' => $this->shipping_name,
+            'line1' => $this->shipping_line1,
+            'line2' => $this->shipping_line2,
+            'postal_code' => $this->shipping_postal_code,
+            'city' => $this->shipping_city,
+            'country' => $this->shipping_country,
+            'phone' => $this->shipping_phone,
+        ];
+    }
+
+    /**
+     * Salva l'indirizzo di spedizione del carrello.
+     * Chiavi: name, line1, line2, postal_code, city, country, phone.
+     */
+    public function setShippingAddress(array $address): void
+    {
+        $this->ensurePending();
+
+        $country = strtoupper(trim((string) ($address['country'] ?? '')));
+
+        if (! ShippingRate::isAllowedCountry($country)) {
+            throw new StoreException("Sorry, we don't ship to this country.");
+        }
+
+        $clean = fn ($value) => ($value === null || trim((string) $value) === '') ? null : trim((string) $value);
+
+        $this->update([
+            'shipping_name' => $clean($address['name'] ?? null),
+            'shipping_line1' => $clean($address['line1'] ?? null),
+            'shipping_line2' => $clean($address['line2'] ?? null),
+            'shipping_postal_code' => $clean($address['postal_code'] ?? null),
+            'shipping_city' => $clean($address['city'] ?? null),
+            'shipping_country' => $country,
+            'shipping_phone' => $clean($address['phone'] ?? null),
+        ]);
+    }
+
+    /**
+     * Preventivo di spedizione del carrello (non salva niente).
+     * "cost" = prezzo pieno della fascia; "amount" = quanto paga davvero il cliente
+     * (0 se gratuita, null se non si può spedire).
+     */
+    public function shippingQuote(): array
+    {
+        $this->load(['items.product', 'items.variant']);
+
+        $requires = $this->requiresShipping();
+        $weight = $requires ? $this->totalWeightGrams() : 0;
+        $zone = ($requires && $this->shipping_country) ? ShippingRate::zoneFor($this->shipping_country) : null;
+        $cost = $zone ? ShippingRate::priceForZone($zone, $weight) : null;
+        $threshold = $zone ? StoreSetting::freeShippingThreshold($zone) : null;
+
+        // La soglia si confronta con il totale dei prodotti DOPO lo sconto
+        $coupon = $this->currentCoupon();
+        [$subtotal, $eligibleSubtotal] = $this->subtotals($coupon);
+        $discount = $coupon ? $coupon->discountFor($eligibleSubtotal) : 0.0;
+        $productsTotal = max(round($subtotal - $discount, 2), 0);
+
+        $isFree = $cost !== null && $threshold !== null && $productsTotal >= $threshold;
+
+        return [
+            'requires_shipping' => $requires,
+            'country' => $this->shipping_country,
+            'zone' => $zone,
+            'weight_grams' => $weight,
+            'cost' => $cost,
+            'amount' => ! $requires ? 0.0 : ($cost === null ? null : ($isFree ? 0.0 : $cost)),
+            'is_free' => $isFree,
+            'free_shipping_threshold' => $threshold,
+            'amount_to_free_shipping' => ($threshold !== null && $cost !== null && ! $isFree)
+                ? round(max($threshold - $productsTotal, 0), 2)
+                : null,
+        ];
+    }
+
+    /**
+     * Al pagamento: controlla l'indirizzo e fissa il costo di spedizione sull'ordine.
+     * Lancia StoreException con un messaggio per il cliente se non si può spedire.
+     */
+    protected function applyShipping(): void
+    {
+        if (! $this->requiresShipping()) {
+            $this->update([
+                'shipping_amount' => 0,
+                'shipping_zone' => null,
+                'shipping_weight_grams' => null,
+            ]);
+
+            return;
+        }
+
+        if (! $this->hasShippingAddress()) {
+            throw new StoreException('Please add your shipping address before paying.');
+        }
+
+        $quote = $this->shippingQuote();
+
+        if ($quote['zone'] === null) {
+            throw new StoreException("Sorry, we don't ship to this country.");
+        }
+
+        if ($quote['amount'] === null) {
+            throw new StoreException(
+                'Shipping to this country is not available for this order yet. Please contact us.'
+            );
+        }
+
+        $this->update([
+            'shipping_amount' => $quote['amount'],
+            'shipping_zone' => $quote['zone'],
+            'shipping_weight_grams' => $quote['weight_grams'],
+        ]);
+    }
+
+    /* =======================
      * NORMALIZZAZIONE
      * ======================= */
 
@@ -390,7 +555,7 @@ class Order extends Model
     /* =======================
      * PAGAMENTO: PREPARAZIONE
      * Chiamato PRIMA di creare la sessione Stripe.
-     * Ricontrolla il coupon, fissa prezzi e nomi, calcola il totale,
+     * Ricontrolla il coupon, fissa prezzi e nomi, calcola spedizione e totale,
      * controlla le key e blocca il carrello.
      * ======================= */
 
@@ -426,6 +591,7 @@ class Order extends Model
 
             $this->ensureKeysAvailable();
             $this->snapshotPrices();
+            $this->applyShipping();
             $this->recalculateTotal();
             $this->refresh();
 
@@ -511,11 +677,18 @@ class Order extends Model
                 $problems[] = "Coupon {$this->coupon_code} was already used by this customer in another paid order.";
             }
 
+            $requiresShipping = $this->requiresShipping();
+
+            if ($requiresShipping && ! $this->hasShippingAddress()) {
+                $problems[] = 'Physical products paid without a shipping address.';
+            }
+
             $this->update([
                 'status' => self::STATUS_PAID,
                 'payment_reference' => $paymentReference,
                 'paid_at' => now(),
                 'stripe_session_id' => $this->stripe_session_id ?? $sessionId,
+                'shipping_status' => $requiresShipping ? self::SHIPPING_TO_SHIP : null,
             ]);
 
             $problems = array_merge($problems, $this->assignProductKeys());
@@ -603,7 +776,7 @@ class Order extends Model
         }
     }
 
-    /** Totale finale: somma dei prodotti meno lo sconto del coupon (solo sui prodotti scelti) */
+    /** Totale finale: prodotti - sconto del coupon + spedizione già fissata */
     protected function recalculateTotal(): void
     {
         $coupon = $this->currentCoupon();
@@ -611,10 +784,11 @@ class Order extends Model
         [$subtotal, $eligibleSubtotal] = $this->subtotals($coupon);
 
         $discount = $coupon ? $coupon->discountFor($eligibleSubtotal) : 0.0;
+        $shipping = (float) ($this->shipping_amount ?? 0);
 
         $this->update([
             'discount_amount' => $discount,
-            'total_amount' => max(round($subtotal - $discount, 2), 0),
+            'total_amount' => round(max($subtotal - $discount, 0) + $shipping, 2),
         ]);
     }
 
