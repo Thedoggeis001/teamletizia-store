@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\ProductController;
 
 // Admin controllers
 use App\Http\Controllers\Admin\AdminCouponController;
+use App\Http\Controllers\Admin\AdminDashboardController;
 use App\Http\Controllers\Admin\AdminOrderController;
 use App\Http\Controllers\Admin\AdminProductController;
 use App\Http\Controllers\Admin\AdminProductVariantController;
@@ -100,6 +101,9 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::middleware('admin')
         ->prefix('admin')
         ->group(function () {
+
+            // Dashboard: incasso 30 giorni, magazzino, key mancanti
+            Route::get('/dashboard', [AdminDashboardController::class, 'index']);
 
             // Products
             Route::get('/products', [AdminProductController::class, 'index']);
