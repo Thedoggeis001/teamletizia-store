@@ -17,6 +17,7 @@ use App\Http\Controllers\Admin\AdminOrderController;
 use App\Http\Controllers\Admin\AdminProductController;
 use App\Http\Controllers\Admin\AdminProductVariantController;
 use App\Http\Controllers\Admin\AdminProductKeyController;
+use App\Http\Controllers\Admin\AdminSalesController;
 use App\Http\Controllers\Admin\AdminShipmentController;
 use App\Http\Controllers\Admin\AdminShippingController;
 use App\Http\Controllers\Admin\AdminStoreSettingsController;
@@ -139,6 +140,9 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
             Route::get('/orders/{order}', [AdminOrderController::class, 'show']);
             Route::post('/orders/{order}/review', [AdminOrderController::class, 'review']);
             Route::post('/orders/{order}/assign-keys', [AdminOrderController::class, 'assignKeys']);
+
+            // Riepilogo vendite (solo ordini pagati)
+            Route::get('/sales', [AdminSalesController::class, 'index']);
 
             // Ordini da spedire: elenco, dettaglio, spedito, consegnato
             Route::get('/shipments', [AdminShipmentController::class, 'index']);
