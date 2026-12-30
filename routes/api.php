@@ -158,11 +158,12 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
             Route::put('/shipping/{zone}', [AdminShippingController::class, 'updateZone'])
                 ->where('zone', 'italy|europe|world');
 
-            // Ordini: elenco, dettaglio, controllo e key mancanti
+            // Ordini: elenco, dettaglio, controllo, key mancanti e rimborsi
             Route::get('/orders', [AdminOrderController::class, 'index']);
             Route::get('/orders/{order}', [AdminOrderController::class, 'show']);
             Route::post('/orders/{order}/review', [AdminOrderController::class, 'review']);
             Route::post('/orders/{order}/assign-keys', [AdminOrderController::class, 'assignKeys']);
+            Route::post('/orders/{order}/refund', [AdminOrderController::class, 'refund'])->middleware('throttle:10,1');
 
             // Riepilogo vendite (solo ordini pagati)
             Route::get('/sales', [AdminSalesController::class, 'index']);

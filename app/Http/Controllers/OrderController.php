@@ -46,13 +46,14 @@ class OrderController extends Controller
     }
 
     /**
-     * Chiavi associate a un ordine
+     * Chiavi associate a un ordine (senza quelle ritirate dopo un rimborso totale)
      */
     public function keys(Order $order)
     {
         $this->authorize('view', $order);
 
         $keys = $order->productKeys()
+            ->whereNull('revoked_at')
             ->with('product:id,name')
             ->get([
                 'id',

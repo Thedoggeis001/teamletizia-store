@@ -17,11 +17,14 @@ class ProductKey extends Model
         'key_value',
         'is_used',
         'used_at',
+        'revoked_at',
     ];
 
     protected $casts = [
         'is_used' => 'boolean',
         'used_at' => 'datetime',
+        // Ritirata dopo un rimborso totale: il cliente non la vede più, non torna in vendita
+        'revoked_at' => 'datetime',
     ];
 
     public function product()

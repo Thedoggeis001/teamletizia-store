@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Order;
 use App\Services\OrderMailer;
+use App\Services\RefundService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -14,8 +15,10 @@ use UnexpectedValueException;
 
 class StripeWebhookController extends Controller
 {
-    public function __construct(private OrderMailer $orderMailer)
-    {
+    public function __construct(
+        private OrderMailer $orderMailer,
+        private RefundService $refunds,
+    ) {
     }
 
     /**
@@ -57,6 +60,13 @@ class StripeWebhookController extends Controller
 
                 case 'checkout.session.expired':
                     $this->handleExpired($event);
+                    break;
+
+                // Rimborsi (dall'admin o fatti dal pannello di Stripe)
+                case 'refund.created':
+                case 'refund.updated':
+                case 'refund.failed':
+                    $this->refunds->handleStripeRefund($event->data->object);
                     break;
 
                 default:
@@ -110,7 +120,6 @@ class StripeWebhookController extends Controller
                 'session_id' => $session->id,
                 'order_id' => $orderId,
                 'amount_total' => $session->amount_total ?? null,
-                'customer_email' => $session->customer_details->email ?? null,
             ]);
 
             return;
