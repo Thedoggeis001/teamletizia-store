@@ -2,6 +2,7 @@
 
 use Illuminate\Support\Facades\Route;
 
+use App\Http\Controllers\AccountController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CartController;
 use App\Http\Controllers\CartCouponController;
@@ -64,7 +65,7 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
 
     /*
     |--------------------------------------------------------------------------
-    | Auth
+    | Auth e account
     |--------------------------------------------------------------------------
     */
     Route::get('/me', [AuthController::class, 'me']);
@@ -73,6 +74,10 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     // Nuovo invio dell'email di conferma (max 3 ogni 10 minuti)
     Route::post('/email/verification-notification', [EmailVerificationController::class, 'resend'])
         ->middleware('throttle:3,10');
+
+    // GDPR: scarica i miei dati / cancella il mio account (max 5 al minuto)
+    Route::get('/account/export', [AccountController::class, 'export'])->middleware('throttle:5,1');
+    Route::delete('/account', [AccountController::class, 'destroy'])->middleware('throttle:5,1');
 
     /*
     |--------------------------------------------------------------------------
