@@ -6,10 +6,13 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CartController;
 use App\Http\Controllers\CartCouponController;
 use App\Http\Controllers\CartShippingController;
+use App\Http\Controllers\EmailVerificationController;
 use App\Http\Controllers\OrderController;
+use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\StripeController;
 use App\Http\Controllers\StripeWebhookController;
 use App\Http\Controllers\Api\ProductController;
+use App\Http\Middleware\EnsureEmailIsVerifiedForPurchase;
 
 // Admin controllers
 use App\Http\Controllers\Admin\AdminCouponController;
@@ -38,6 +41,13 @@ Route::get('/ping', function () {
 Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:10,1');
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
 
+// Password dimenticata (max 5 richieste al minuto)
+Route::post('/forgot-password', [PasswordResetController::class, 'forgot'])->middleware('throttle:5,1');
+Route::post('/reset-password', [PasswordResetController::class, 'reset'])->middleware('throttle:5,1');
+
+// Conferma dell'email dal link (anche senza essere connessi)
+Route::post('/email/verify', [EmailVerificationController::class, 'verify'])->middleware('throttle:10,1');
+
 // Products
 Route::get('/products', [ProductController::class, 'index']);
 Route::get('/products/{product}', [ProductController::class, 'show']);
@@ -60,6 +70,10 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::get('/me', [AuthController::class, 'me']);
     Route::post('/logout', [AuthController::class, 'logout']);
 
+    // Nuovo invio dell'email di conferma (max 3 ogni 10 minuti)
+    Route::post('/email/verification-notification', [EmailVerificationController::class, 'resend'])
+        ->middleware('throttle:3,10');
+
     /*
     |--------------------------------------------------------------------------
     | Cart (pending order)
@@ -79,9 +93,9 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::get('/cart/{order}/shipping', [CartShippingController::class, 'show']);
     Route::put('/cart/{order}/shipping-address', [CartShippingController::class, 'update']);
 
-    // Stripe checkout session (limite: 10 al minuto per utente)
+    // Stripe checkout session (limite: 10 al minuto per utente; serve l'email confermata)
     Route::post('/stripe/checkout/{order}', [StripeController::class, 'createCheckoutSession'])
-        ->middleware('throttle:checkout');
+        ->middleware(['throttle:checkout', EnsureEmailIsVerifiedForPurchase::class]);
     Route::post('/stripe/checkout/{order}/cancel', [StripeController::class, 'cancelCheckoutSession']);
 
     /*
